@@ -1,7 +1,7 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { LoanService, LoanCalculator, toLoanPayload } from '../../core/services/loan.service';
+import { LoanService, LoanCalculator, toLoanPayload, validateLoanForm } from '../../core/services/loan.service';
 import { PersonService } from '../../core/services/person.service';
 import { PaymentService } from '../../core/services/payment.service';
 import { LenderService } from '../../core/services/lender.service';
@@ -129,7 +129,7 @@ import { apiErrorMessage } from '../../core/api/api-error';
                     <div class="fw-medium small">{{ getPersonName(loan.personId) }}</div>
                   </td>
                   <td class="text-end"><small>{{ formatCurrency(loan.amount) }}</small></td>
-                  <td class="d-none d-md-table-cell text-end"><small>{{ formatCurrency(loan.totalToCollect) }}</small></td>
+                  <td class="d-none d-md-table-cell text-end"><small>{{ formatCurrency(loan.totalToCollect) }}</small><div class="text-muted" style="font-size: 0.7rem;">{{ loan.installments || 1 }} cuota(s)</div></td>
                   <td class="text-success text-end"><small>{{ formatCurrency(getTotalPaid(loan.id)) }}</small></td>
                   <td class="text-warning d-none d-sm-table-cell text-end"><small>{{ formatCurrency(getPending(loan)) }}</small></td>
                   <td class="d-none d-lg-table-cell"><small>{{ formatDate(loan.date) }}</small></td>
@@ -200,18 +200,43 @@ import { apiErrorMessage } from '../../core/api/api-error';
                   <label class="form-label small">Fecha *</label>
                   <input type="date" class="form-control form-control-sm" [(ngModel)]="form.date" required>
                 </div>
-                <div class="col-12 col-sm-4">
+                <div class="col-12 col-sm-6">
                   <label class="form-label small">Monto Prestado *</label>
                   <input type="number" class="form-control form-control-sm" [(ngModel)]="form.amount" min="0" required>
                 </div>
-                <div class="col-12 col-sm-4">
-                  <label class="form-label small">Interés (%)</label>
-                  <input type="number" class="form-control form-control-sm" [(ngModel)]="form.interest" min="0">
+                <div class="col-12 col-sm-6">
+                  <label class="form-label small">Cantidad de cuotas *</label>
+                  <input type="number" class="form-control form-control-sm" [(ngModel)]="form.installments" min="1" step="1" required>
                 </div>
-                <div class="col-12 col-sm-4">
-                  <label class="form-label small">Total a Cobrar *</label>
-                  <input type="number" class="form-control form-control-sm" [(ngModel)]="form.totalToCollect" min="0" required>
+                <div class="col-12">
+                  <div class="form-check">
+                    <input type="checkbox" class="form-check-input" id="loanAutoCalculate" [(ngModel)]="form.autoCalculate">
+                    <label class="form-check-label small" for="loanAutoCalculate">Cálculo automático (según % de interés)</label>
+                  </div>
                 </div>
+                @if (form.autoCalculate) {
+                  <div class="col-12 col-sm-6">
+                    <label class="form-label small">Interés (%)</label>
+                    <input type="number" class="form-control form-control-sm" [(ngModel)]="form.interest" min="0">
+                  </div>
+                  <div class="col-12 col-sm-6">
+                    <label class="form-label small">Total a Cobrar</label>
+                    <input type="text" class="form-control form-control-sm" [value]="formatCurrency(previewTotal())" readonly>
+                  </div>
+                } @else {
+                  <div class="col-12 col-sm-6">
+                    <label class="form-label small">Total a Cobrar *</label>
+                    <input type="number" class="form-control form-control-sm" [(ngModel)]="form.totalToCollect" min="0" required>
+                  </div>
+                }
+                @if (previewTotal() > 0) {
+                  <div class="col-12">
+                    <div class="small text-muted bg-light rounded px-3 py-2">
+                      {{ form.installments || 1 }} cuota(s) de <strong>{{ formatCurrency(previewInstallment()) }}</strong>
+                      · Total {{ formatCurrency(previewTotal()) }}
+                    </div>
+                  </div>
+                }
                 <div class="col-12 col-md-6">
                   <label class="form-label small">Frecuencia de Pago</label>
                   <select class="form-select form-select-sm" [(ngModel)]="form.paymentFrequency">
@@ -337,6 +362,8 @@ export class PrestamosPrestamistasComponent implements OnInit {
     amount: 0,
     interest: 0,
     totalToCollect: 0,
+    installments: 1,
+    autoCalculate: false,
     paymentFrequency: 'monthly' as PaymentFrequency,
     notes: ''
   };
@@ -462,6 +489,14 @@ export class PrestamosPrestamistasComponent implements OnInit {
     this.showModal.set(true);
   }
 
+  previewTotal(): number {
+    return LoanCalculator.previewTotal(this.form);
+  }
+
+  previewInstallment(): number {
+    return LoanCalculator.installmentValue(this.previewTotal(), this.form.installments);
+  }
+
   editLoan(loan: Loan) {
     this.editingLoan.set(loan);
     this.form = {
@@ -472,6 +507,8 @@ export class PrestamosPrestamistasComponent implements OnInit {
       amount: loan.amount,
       interest: loan.interest,
       totalToCollect: loan.totalToCollect,
+      installments: loan.installments || 1,
+      autoCalculate: !!loan.autoCalculate,
       paymentFrequency: loan.paymentFrequency,
       notes: loan.notes
     };
@@ -494,6 +531,8 @@ export class PrestamosPrestamistasComponent implements OnInit {
       amount: 0,
       interest: 0,
       totalToCollect: 0,
+      installments: 1,
+      autoCalculate: false,
       paymentFrequency: 'monthly',
       notes: ''
     };
@@ -514,6 +553,12 @@ export class PrestamosPrestamistasComponent implements OnInit {
     }
     if (!(Number(this.form.amount) > 0)) {
       this.formError.set('El monto debe ser mayor a 0');
+      return;
+    }
+
+    const loanFormError = validateLoanForm(this.form);
+    if (loanFormError) {
+      this.formError.set(loanFormError);
       return;
     }
 

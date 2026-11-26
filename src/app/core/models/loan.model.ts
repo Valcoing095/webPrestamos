@@ -14,6 +14,10 @@ export interface Loan extends BaseModel {
   date: string;
   paymentFrequency: PaymentFrequency;
   totalToCollect: number;
+  /** Número de cuotas en que se paga el préstamo (mínimo 1) */
+  installments: number;
+  /** true: el total se calculó automáticamente con el % de interés */
+  autoCalculate: boolean;
   /** Total abonado (lo mantiene el backend al registrar/revertir pagos) */
   paidAmount: number;
   notes: string;
@@ -29,6 +33,8 @@ export interface LoanInput {
   amount?: number;
   interest?: number;
   totalToCollect?: number;
+  installments?: number;
+  autoCalculate?: boolean;
   date?: string;
   paymentFrequency?: PaymentFrequency;
   notes?: string;
@@ -47,6 +53,8 @@ export interface LoanSchedule {
   loanId: string;
   paymentFrequency: PaymentFrequency;
   paymentsPerMonth: number;
+  installments: number;
+  /** Valor de cada cuota (totalToCollect / installments) */
   perPayment: number;
   totalToCollect: number;
   paidAmount: number;

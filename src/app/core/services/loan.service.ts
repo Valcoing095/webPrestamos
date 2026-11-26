@@ -117,28 +117,58 @@ export class LoanService extends ApiDataService<Loan, LoanInput> {
 }
 
 /**
- * Normaliza los datos de un formulario de préstamo al contrato del backend:
- * `totalToCollect` solo se envía si es > 0 (el backend lo calcula con el interés si falta).
+ * Normaliza los datos de un formulario de préstamo al contrato del backend.
+ * - `installments` se envía siempre (mínimo 1).
+ * - Con `autoCalculate` se envía el % de interés y el backend calcula el total.
+ * - Sin `autoCalculate` se envía el total digitado y no se toca el interés.
  */
-export function toLoanPayload(form: {
+export function toLoanPayload(form: LoanFormValue): LoanInput {
+  const autoCalculate = !!form.autoCalculate;
+  const payload: LoanInput = {
+    personId: form.personId,
+    date: form.date,
+    amount: Number(form.amount),
+    installments: Math.max(1, Math.trunc(Number(form.installments)) || 1),
+    autoCalculate,
+    paymentFrequency: form.paymentFrequency,
+    notes: form.notes ?? '',
+  };
+  if (autoCalculate) {
+    payload.interest = Number(form.interest) || 0;
+  } else if (Number(form.totalToCollect) > 0) {
+    payload.totalToCollect = Number(form.totalToCollect);
+  }
+  return payload;
+}
+
+/** Campos comunes de los formularios de préstamo */
+export interface LoanFormValue {
   personId: string;
   date: string;
   amount: number;
   interest: number;
   totalToCollect: number;
+  installments: number;
+  autoCalculate: boolean;
   paymentFrequency: PaymentFrequency;
   notes: string;
-}): LoanInput {
-  const payload: LoanInput = {
-    personId: form.personId,
-    date: form.date,
-    amount: Number(form.amount),
-    interest: Number(form.interest) || 0,
-    paymentFrequency: form.paymentFrequency,
-    notes: form.notes ?? '',
-  };
-  if (Number(form.totalToCollect) > 0) payload.totalToCollect = Number(form.totalToCollect);
-  return payload;
+}
+
+/**
+ * Valida cuotas / total / interés de un formulario de préstamo.
+ * Devuelve el mensaje de error o '' si es válido.
+ */
+export function validateLoanForm(form: LoanFormValue): string {
+  const installments = Number(form.installments);
+  if (!Number.isInteger(installments) || installments < 1) {
+    return 'La cantidad de cuotas debe ser un número entero mayor o igual a 1';
+  }
+  if (form.autoCalculate) {
+    if (!(Number(form.interest) >= 0)) return 'El interés no puede ser negativo';
+  } else if (!(Number(form.totalToCollect) > 0)) {
+    return 'Ingresa el total a cobrar o activa el cálculo automático';
+  }
+  return '';
 }
 
 export class LoanCalculator {
@@ -151,6 +181,19 @@ export class LoanCalculator {
       return amount;
     }
     return amount + (amount * interest) / 100;
+  }
+
+  /** Total que se mostrará en el formulario según el modo (automático o manual) */
+  static previewTotal(form: Pick<LoanFormValue, 'amount' | 'interest' | 'totalToCollect' | 'autoCalculate'>): number {
+    const amount = Number(form.amount) || 0;
+    if (form.autoCalculate) return this.calculateTotalWithInterest(amount, Number(form.interest) || 0);
+    return Number(form.totalToCollect) || 0;
+  }
+
+  /** Valor de cada cuota */
+  static installmentValue(total: number, installments: number): number {
+    const n = Math.max(1, Math.trunc(Number(installments)) || 1);
+    return Math.round((total / n) * 100) / 100;
   }
 
   static getFrequencyLabel(frequency: PaymentFrequency): string {
